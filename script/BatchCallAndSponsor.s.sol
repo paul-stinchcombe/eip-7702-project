@@ -6,6 +6,7 @@ import {Vm} from "forge-std/Vm.sol";
 import {BatchCallAndSponsor} from "../src/BatchCallAndSponsor.sol";
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
+import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 
 contract MockERC20 is ERC20 {
     constructor() ERC20("Mock Token", "MOCK") {}
@@ -82,28 +83,31 @@ contract BatchCallAndSponsorScript is Script {
         address recipient = makeAddr("recipient");
         calls[0] = BatchCallAndSponsor.Call({to: recipient, value: 1 ether, data: ""});
 
-        // Alice signs a delegation allowing `implementation` to execute transactions on her behalf.
-        Vm.SignedDelegation memory signedDelegation = vm.signDelegation(address(implementation), ALICE_PK);
+        // Alice signs a delegation allowing `implementation` to execute transactions on her behalf
+        // Note: For EIP-7702, we don't use the contract's nonce, but rather the EIP-7702 nonce
+        Vm.SignedDelegation memory signedDelegation = vm.signDelegation(
+            address(implementation),
+            ALICE_PK
+        );
 
-        // Bob attaches the signed delegation from Alice and broadcasts it.
-        vm.startBroadcast(BOB_PK);
+        // Attach the delegation and broadcast as Alice
+        vm.startBroadcast(ALICE_PK);
         vm.attachDelegation(signedDelegation);
 
         // Verify that Alice's account now temporarily behaves as a smart contract.
-        bytes memory code = address(ALICE_ADDRESS).code;
-        require(code.length > 0, "no code written to Alice");
-        // console.log("Code on Alice's account:", vm.toString(code));
+        console.log("Alice's address:", address(ALICE_ADDRESS));
 
         bytes memory encodedCalls = "";
         for (uint256 i = 0; i < calls.length; i++) {
             encodedCalls = abi.encodePacked(encodedCalls, calls[i].to, calls[i].value, calls[i].data);
         }
-        bytes32 digest = keccak256(abi.encodePacked(BatchCallAndSponsor(ALICE_ADDRESS).nonce(), encodedCalls));
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(ALICE_PK, MessageHashUtils.toEthSignedMessageHash(digest));
-        bytes memory signature = abi.encodePacked(r, s, v);
-
-        // As Bob, execute the transaction via Alice's temporarily assigned contract.
-        BatchCallAndSponsor(ALICE_ADDRESS).execute(calls, signature);
+        // Verify the code was properly written to Alice's account
+        uint256 codeLength = address(ALICE_ADDRESS).code.length;
+        require(codeLength > 0, "No code written to Alice's account");
+        console.log("Code length on Alice's account:", codeLength);
+        
+        // Execute directly from Alice's account (which is now a contract)
+        BatchCallAndSponsor(ALICE_ADDRESS).execute(calls);
 
         vm.stopBroadcast();
 
